@@ -1,0 +1,36 @@
+#version 450
+#define COMPUTE_SHADER
+#include "common.glsl"
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+layout(set = 0, binding = 1, rgba16f) uniform image2D transmittanceOut;
+// Integrate optical depth from a point in the atmosphere toward the sun.
+// The ground intersection clips the ray so atmosphere is not integrated through Earth.
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(transmittanceOut);
+    if (any(greaterThanEqual(p, size))) return;
+    float u = (float(p.x) + 0.5) / float(size.x);
+    float v = (float(p.y) + 0.5) / float(size.y);
+    float radius = mix(PLANET_RADIUS, ATMOSPHERE_RADIUS, v);
+    float mu = u * 2.0 - 1.0;
+    vec3 ro = camera.planetCenter + vec3(0.0, radius, 0.0);
+    vec3 rd = normalize(vec3(sqrt(max(1.0 - mu * mu, 0.0)), mu, 0.0));
+    vec2 hit = sphereInterval(ro, rd, ATMOSPHERE_RADIUS);
+    float t0 = max(hit.x, 0.0);
+    float t1 = hit.y;
+    vec2 ground = sphereInterval(ro, rd, PLANET_RADIUS);
+    if (ground.y > t0) t1 = min(t1, max(ground.x, t0));
+    t1 = max(t1, t0);
+    vec3 optical = vec3(0.0);
+    const int STEPS = 96;
+    float previous = t0;
+    for (int i = 0; i < STEPS; ++i) {
+        float t = mix(t0, t1, (float(i) + 0.5) / float(STEPS));
+        float dt = max(t - previous, 1.0);
+        vec3 d = atmosphereDensity(ro + rd * t);
+        optical += (BETA_R * d.x + BETA_M * d.y + OZONE_ABSORPTION * d.z) * dt;
+        previous = t;
+    }
+    imageStore(transmittanceOut, p, vec4(exp(-optical), 1.0));
+}
+

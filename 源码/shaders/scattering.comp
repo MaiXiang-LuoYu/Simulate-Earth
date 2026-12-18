@@ -1,0 +1,29 @@
+#version 450
+#define COMPUTE_SHADER
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+layout(set = 0, binding = 0) uniform sampler2D transmittanceIn;
+layout(set = 0, binding = 3, rgba16f) uniform image3D scatteringOut;
+// Build a compact RGB Rayleigh plus alpha Mie scattering table.
+void main() {
+    ivec3 p = ivec3(gl_GlobalInvocationID.xyz);
+    ivec3 size = imageSize(scatteringOut);
+    if (any(greaterThanEqual(p, size))) return;
+    vec3 uvw = (vec3(p) + 0.5) / vec3(size);
+    float mu = uvw.x * 2.0 - 1.0;
+    float altitude = uvw.y;
+    float radius = mix(PLANET_RADIUS, ATMOSPHERE_RADIUS, altitude);
+    vec3 rayleigh = vec3(0.0);
+    vec3 mie = vec3(0.0);
+    const float pathLength = (ATMOSPHERE_RADIUS - PLANET_RADIUS) / 48.0;
+    for (int i = 0; i < 48; ++i) {
+        float h = (float(i) + 0.5) / 48.0;
+        float densityR = exp(-h * (ATMOSPHERE_RADIUS - PLANET_RADIUS) / RAYLEIGH_HEIGHT);
+        float densityM = exp(-h * (ATMOSPHERE_RADIUS - PLANET_RADIUS) / MIE_HEIGHT);
+        vec3 trans = texture(transmittanceIn, vec2(0.5 + 0.5 * mu, altitude)).rgb;
+        rayleigh += densityR * BETA_R * trans * pathLength;
+        mie += densityM * BETA_M * trans * pathLength;
+    }
+    imageStore(scatteringOut, p, vec4(rayleigh, mie.r));
+}
+
