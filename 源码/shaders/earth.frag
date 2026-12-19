@@ -23,8 +23,22 @@ vec3 fresnelSchlick(float VoH, vec3 F0) { return F0 + (1.0 - F0) * pow(1.0 - VoH
 
 // GGX PBR for land and ocean, with a smooth solar terminator and blue edge light.
 void main() {
-    vec3 N = normalize(worldNormal);
-    vec3 V = normalize(camera.cameraPosition - worldPosition);
+    // The mesh only decides which pixels are candidates; the exact sphere decides
+    // coverage. perp is the distance from the planet centre to the view ray, so
+    // the silhouette sits at perp == planetRadius and (planetRadius - perp) is a
+    // signed distance in meters. fwidth turns it into pixels, which gives the
+    // limb a one-pixel soft edge instead of a stair-stepped polygon outline.
+    vec3 ro = camera.cameraPosition;
+    vec3 rd = normalize(worldPosition - ro);
+    vec3 oc = ro - camera.planetCenter;
+    float b = dot(oc, rd);
+    float perp = sqrt(max(dot(oc, oc) - b * b, 0.0));
+    float coverage = clamp((camera.planetRadius - perp) / max(fwidth(perp), 1.0) + 0.5, 0.0, 1.0);
+    if (coverage <= 0.0) discard;
+
+    float t = -b - sqrt(max(camera.planetRadius * camera.planetRadius - perp * perp, 0.0));
+    vec3 N = normalize(ro + rd * t - camera.planetCenter);
+    vec3 V = -rd;
     vec3 L = normalize(camera.sunDirection);
     vec3 tangent = normalize(vec3(-N.z, 0.0, N.x));
     if (dot(tangent, tangent) < 1.0e-4) tangent = vec3(1.0, 0.0, 0.0);
@@ -53,5 +67,7 @@ void main() {
     vec3 bounced = baseColor * vec3(0.035, 0.075, 0.14) * (1.0 - saturate(NoL)) * 0.6;
     float edge = pow(1.0 - NoV, 4.0);
     vec3 atmosphereEdge = vec3(0.025, 0.15, 0.56) * edge * (0.6 + 0.4 * sunSoft);
-    outColor = vec4(direct + night + bounced + atmosphereEdge, 1.0);
+    // Premultiplied: the pipeline blends with (ONE, ONE_MINUS_SRC_ALPHA) so the
+    // antialiased rim fades into the sky that was drawn before the planet.
+    outColor = vec4((direct + night + bounced + atmosphereEdge) * coverage, coverage);
 }

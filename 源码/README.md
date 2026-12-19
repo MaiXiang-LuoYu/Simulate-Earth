@@ -10,10 +10,11 @@
 - Rayleigh 散射、Mie 散射、臭氧吸收项和相函数
 - 球体曲率与射线-球相交
 - GGX 地表 PBR，陆地粗糙度、海洋 Fresnel 镜面反射
-- 两层实时体积云 ray marching，基础噪声和细节噪声为 3D 纹理
+- 两层实时体积云 ray marching，云场噪声预烘焙为 192³ 贴图
+- 行星轮廓解析抗锯齿（球面求交 + `fwidth` 覆盖率 + 预乘 alpha）
 - 柔和昼夜分割线、地球边缘 limb glow
-- 鼠标自由环绕、滚轮缩放、W/S 调整轨道距离
-- Radiance RGBE HDR 六面体贴图读取入口，以及没有资源时的 GPU 可运行占位数据
+- 鼠标拖动旋转地球 / `Alt` 拖动旋转相机、滚轮缩放、W/S 调整轨道距离
+- Radiance RGBE HDR 六面体读取（上传时打包为 RGB9E5 共享指数格式）
 
 大气和云层不是预渲染视频，也不是一张发光贴图。大气 LUT 在 GPU compute shader 中生成，最终大气、昼夜分割线、limb glow 和云层都在 GPU shader 中计算。
 
@@ -31,10 +32,15 @@ build/realtime_earth.exe
 
 ## 操作
 
-- 鼠标左键拖动：环绕地球
+- 鼠标左键拖动：旋转地球本身
+- `Alt` + 左键拖动：旋转观察视角（相机）
 - 鼠标滚轮：缩放
 - `W` / `S`：沿轨道调整距离
 - `Esc`：退出
+
+拖拽方向的符号由实测的屏幕空间行为决定（见 `src/main.cpp` 中 `applyDrag` 的注释）：增大 `earthYaw` 使地表右移，增大 `earthPitch` / `orbitPitch` 使地表上移，增大 `orbitYaw` 使地表左移（因为是相机在绕行）。
+
+可选的自检参数（默认全部关闭，不影响正常运行）：`--cloud-scale`、`--capture` / `--capture-frame`、`--bench`、`--fixed-dt`、`--no-spin`、`--no-clouds`，以及用于方向验证的 `--earth-yaw` / `--earth-pitch` / `--orbit-yaw` / `--orbit-pitch` / `--distance` / `--drag-dx` / `--drag-dy` / `--drag-alt`。
 
 ## 资源入口
 
@@ -57,9 +63,10 @@ assets/
 1. 初始化 Vulkan、交换链、颜色附件、深度附件和描述符集。
 2. 创建 2D/3D LUT storage image，运行 `transmittance.comp`、`scattering.comp`、`multiple_scattering.comp`，并用 pipeline barrier 保证写入可见。
 3. 绘制 HDR 星空全屏三角形。
-4. 绘制大气球壳，片元着色器沿视线积分大气密度，并采样 Rayleigh/Mie LUT。
-5. 绘制带深度的地球 PBR 球体，使用地表纹理、太阳透射率和视线方向计算地表光照。
-6. 绘制云层球壳，片元着色器在两层云体内进行实时 ray marching，并做地球深度测试。
+4. 绘制带深度的地球 PBR 球体，使用地表纹理、太阳透射率和视线方向计算地表光照；轮廓处用解析覆盖率做预乘 alpha 混合。
+5. 绘制大气球壳，片元着色器沿视线积分大气密度并采样 Rayleigh/Mie LUT；命中行星的射线提前 `discard`，步进采用 16 步 + 抖动。
+6. 在半分辨率离屏目标中绘制云层球壳，片元着色器在云体内实时 ray marching（空域探测为空白时直接 `discard`）。
+7. 用 `cloud_composite.frag` 把云层缓冲以 Catmull-Rom 上采样合成回主画面。
 
 当前交换链采用常见的 sRGB 颜色附件，片元阶段直接输出线性空间近似值。它还没有独立的 `R16G16B16A16_SFLOAT` HDR 中间目标和最终 tone mapping pass。若用于高动态范围显示或电影级曝光，需要增加 HDR color target、resolve/tonemap pipeline 和相应的颜色管理。
 

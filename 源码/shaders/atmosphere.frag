@@ -8,6 +8,10 @@ layout(set = 0, binding = 1) uniform sampler2D transmittanceLut;
 layout(set = 0, binding = 2) uniform sampler3D scatteringLut;
 layout(set = 0, binding = 3) uniform sampler3D multipleScatteringLut;
 
+float interleavedGradientNoise(vec2 pixel) {
+    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}
+
 // Integrate view-ray inscattering and add the precomputed LUT contribution.
 void main() {
     vec3 ro = camera.cameraPosition;
@@ -15,15 +19,24 @@ void main() {
     vec2 interval = sphereInterval(ro, rd, camera.atmosphereRadius);
     float t0 = max(interval.x, 0.0);
     float t1 = max(interval.y, t0);
-    vec2 ground = sphereInterval(ro, rd, camera.planetRadius);
-    if (ground.x > t0 && ground.x < t1) t1 = ground.x;
+
+    // The opaque Earth pass covers every pixel whose view ray reaches the
+    // planet, so integrating here would only be overwritten. The slightly
+    // reduced radius keeps the tessellated Earth mesh's silhouette outside the
+    // test, so no gap opens along the limb.
+    vec2 planet = sphereInterval(ro, rd, camera.planetRadius * 0.9985);
+    if (planet.x > 0.0 && planet.x < interval.y) discard;
+
     vec3 rayleighIntegral = vec3(0.0);
     float mieIntegral = 0.0;
     vec3 opticalDepth = vec3(0.0);
-    const int STEPS = 48;
+    const int STEPS = 16;
+    // Jitter the sample positions so the reduced step count reads as fine
+    // grain rather than visible bands along the limb.
+    float jitter = interleavedGradientNoise(gl_FragCoord.xy);
     float previousT = t0;
     for (int i = 0; i < STEPS; ++i) {
-        float a = (float(i) + 0.5) / float(STEPS);
+        float a = (float(i) + jitter) / float(STEPS);
         float t = mix(t0, t1, a);
         float dt = max(t - previousT, 1.0);
         vec3 density = atmosphereDensity(ro + rd * t);

@@ -42,6 +42,7 @@ set(SHADERS
     earth.frag
     cloud.vert
     cloud.frag
+    cloud_composite.frag
     transmittance.comp
     scattering.comp
     multiple_scattering.comp
